@@ -180,6 +180,8 @@ const R = {
     const t = R.autoDeadline(R.parseDate(m.ReleaseDate), m.Kotei);
     return t ? R.holidayLabel(t) : '';
   },
+  // 発売週ごとの色の番号（PC版と同じ。2001年1月1日の月曜から数えた週を6で割った余り）
+  weekColor(d) { const w = Math.floor(R.daysBetween(new Date(2001, 0, 1), d) / 7); return ((w % 6) + 6) % 6; },
   mmdd(d) { const p = (n) => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}/${p(d.getDate())}`; },
 
   // 区分の完了・未完了を切り替える（14→15→16の順。前を戻すと後ろも戻る）
@@ -503,7 +505,7 @@ if (typeof window !== 'undefined') {
       }
       if (S.date && !by.has(S.date)) { S.date = null; S.filter = 'active'; }
       const tile = (key, label, n, foot) => h('button', {
-        class: 'tile' + (S.date === key ? ' on' : ''), 'aria-pressed': String(S.date === key),
+        class: 'tile' + (key ? ' wk w' + R.weekColor(R.fromInput(key)) : '') + (S.date === key ? ' on' : ''), 'aria-pressed': String(S.date === key),
         onclick: () => { S.date = key; S.filter = key ? 'all' : 'active'; render(); }
       }, h('span', { class: 'tl' }, h('span', { text: label }), h('b', { text: n + '本' })), foot);
       const today = R.today();
@@ -516,6 +518,13 @@ if (typeof window !== 'undefined') {
       return h('section', { class: 'strip', 'aria-label': '発売日ごとの本数' },
         h('div', { class: 'legend' }, h('b', { text: '発売日ごとの本数' }),
           h('i', { class: 'sq act' }), '進行中', h('i', { class: 'sq care' }), '要注意', h('i', { class: 'sq fin' }), '完成'), box);
+    }
+
+    // 左端の発売日（発売週ごとの色の帯と、淡い色の日付欄）
+    function relBlock(m) {
+      const d = R.parseDate(m.ReleaseDate);
+      return h('span', { class: 'rel ' + (d ? 'w' + R.weekColor(d) : 'wn') },
+        h('b', { text: d ? R.md(d) : '—' }), h('span', { text: d ? R.week[d.getDay()] + '曜 発売' : '発売日なし' }));
     }
 
     // 5つの段階に分けた進み具合（1マス＝1区分）
@@ -598,12 +607,12 @@ if (typeof window !== 'undefined') {
       if (!items.some((m) => m.Id === S.selId)) S.selId = items.length ? items[0].Id : null;
       const side = h('nav', { class: 'side' });
       for (const m of items) {
-        const dl = R.deadline(m), rel = R.parseDate(m.ReleaseDate);
+        const dl = R.deadline(m);
         const done = R.isComplete(m);
         side.appendChild(h('button', { class: 'row' + (m.Id === S.selId ? ' sel' : '') + (done ? ' done' : ''), onclick: () => { S.selId = m.Id; renderLists(); } },
-          h('span', { class: 'rn', text: (m.PropertyName || '（物件名なし）') + (done ? '　✓ 完成' : '') }),
-          h('span', { class: 'rs', text: `${rel ? R.mdw(rel) + '発売' : ''}　締切 ${dl ? R.mdw(dl) : '要入力'}　${m.Done.length}/${R.names.length}` }),
-          phaseBar(m), careChips(m)));
+          relBlock(m), h('span', { class: 'rb' }, h('span', { class: 'rn', text: (m.PropertyName || '（物件名なし）') + (done ? '　✓ 完成' : '') }),
+          h('span', { class: 'rs', text: `締切 ${dl ? R.mdw(dl) : '要入力'}　${m.Done.length}/${R.names.length}` }),
+          phaseBar(m), careChips(m))));
       }
       const sel = items.find((m) => m.Id === S.selId);
       const pane = h('section', { class: 'pane' }, sel ? card(sel, true, true) : h('div', { class: 'empty', text: '表示する原稿がありません。' }));
@@ -619,7 +628,7 @@ if (typeof window !== 'undefined') {
       const alert = R.firstDraftAlert(m, R.today());
 
       const chips = h('div', { class: 'chips' },
-        h('span', { class: 'chip chip-rel', text: (rel ? (wide ? '発売日 ' + R.jpw(rel) : R.mdw(rel) + ' 発売') : '発売日なし') }),
+        wide ? h('span', { class: 'chip chip-rel ' + (rel ? 'w' + R.weekColor(rel) : 'wn'), text: rel ? '発売日 ' + R.jpw(rel) : '発売日なし' }) : null,
         h('span', { class: 'chip chip-dl' + (dl ? '' : ' need'), text: dl ? (wide ? '入稿締切 ' + R.jpw(dl) : '締切 ' + R.mdw(dl)) : '締切 要入力' }),
         m.Kubun ? h('span', { class: 'chip chip-kubun', text: m.Kubun }) : null,
         careChips(m),
@@ -629,12 +638,12 @@ if (typeof window !== 'undefined') {
       const head = wide
         ? h('div', { class: 'head' }, chips, h('div', { class: 'name-row' }, h('span', { class: 'name', text: m.PropertyName || '（物件名なし）' })))
         : h('button', { class: 'head', 'aria-expanded': String(open), onclick: () => { S.openId = open ? null : m.Id; renderLists(); } },
-          chips,
+          relBlock(m), h('div', { class: 'hb' }, chips,
           h('div', { class: 'name-row' }, h('span', { class: 'name', text: m.PropertyName || '（物件名なし）' }), h('span', { class: 'chev', text: open ? '▲' : '▼' })),
           phaseBar(m),
-          h('div', { class: 'bar-txt', text: done ? `${m.Done.length}/${R.names.length}　完成` : `${m.Done.length}/${R.names.length}　次：${next < 0 ? '—' : R.names[next]}` }));
+          h('div', { class: 'bar-txt', text: done ? `${m.Done.length}/${R.names.length}　完成` : `${m.Done.length}/${R.names.length}　次：${next < 0 ? '—' : R.names[next]}` })));
 
-      const el = h('article', { class: 'card' + (done ? ' done' : '') }, head);
+      const el = h('article', { class: 'card' + (wide ? '' : ' mini') + (done ? ' done' : '') }, head);
       if (!open) return el;
 
       const detail = h('div', { class: 'detail' });
