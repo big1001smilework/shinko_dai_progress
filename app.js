@@ -22,8 +22,10 @@ const SS_STATE = 'sdp_oauth_state';
 const R = {
   names: ['制作依頼受付', '担当営業打合せ', 'クライアント打合せ', '素材依頼', '素材入手',
     '初稿着手', '初稿完成', '初稿送付', '初稿CB', '2稿送付',
-    '2稿CB', '校正予約', '校正入稿', '最終稿送付', '校了'],
-  FIRST_SEND: 7, FIRST_CB: 8, FINAL_SEND: 13, DONE: 14,
+    '2稿CB', '校正予約', '校正入稿', '最終稿送付', '校了', '入稿'],
+  // 折りたたんだカードに出す5つの段階（区分のはじめ・終わりの次）
+  phases: [['準備', 0, 5], ['初稿', 5, 9], ['2稿', 9, 11], ['校正', 11, 13], ['仕上げ', 13, 16]],
+  FIRST_SEND: 7, FIRST_CB: 8, FINAL_SEND: 13, DONE: 14, SUBMIT: 15, STAGE_VER: 2,
   week: '日月火水木金土',
 
   nfkc(s) { return String(s == null ? '' : s).normalize('NFKC'); },
@@ -76,7 +78,7 @@ const R = {
   jpw(d) { return `${R.jp(d)}（${R.week[d.getDay()]}）`; },
   md(d) { return `${d.getMonth() + 1}/${d.getDate()}`; },
   mdw(d) { return `${d.getMonth() + 1}/${d.getDate()}(${R.week[d.getDay()]})`; },
-  isComplete(m) { return Array.isArray(m.Done) && m.Done.includes(R.DONE); },
+  isComplete(m) { return Array.isArray(m.Done) && m.Done.includes(R.SUBMIT); },
 
   // 見積あり：打診→先方受諾→見積取得→制作依頼→経理送付→納品→（先行）先行支払依頼→OZ起票依頼→（先行）先行支払処理済
   // 見積なし：打診→先方受諾→制作依頼→納品→（先行）先行支払依頼→OZ起票依頼→（先行）先行支払処理済
@@ -128,17 +130,68 @@ const R = {
     const head = '初稿送付 目安' + R.mmdd(t);
     return d > 0 ? `${head}まで あと${d}日` : d === 0 ? `${head} 今日` : `${head}から ${-d}日超過`;
   },
+  // 入稿締切の注意：0＝なし、1＝締切の2日前〜当日で未入稿、2＝締切を過ぎても未入稿
+  submitAlert(m, today) {
+    if (R.isComplete(m)) return 0;
+    const t = R.deadline(m);
+    if (!t) return 0;
+    const d = R.daysBetween(today, t);
+    return d < 0 ? 2 : d <= R.ALERT_DAYS ? 1 : 0;
+  },
+  submitAlertText(m, today) {
+    const t = R.deadline(m);
+    if (!t) return '';
+    const d = R.daysBetween(today, t);
+    const head = '入稿締切' + R.md(t);
+    return d > 0 ? `${head}まで あと${d}日` : d === 0 ? `${head} 今日` : `${head}から ${-d}日超過`;
+  },
+  needsCare(m, today) { return R.firstDraftAlert(m, today) > 0 || R.submitAlert(m, today) > 0; },
+
+  // 休日（自動計算の締切が休みに当たるかの確認用。土日は見ない）
+  namedHoliday(d) {
+    const day = d.getDate(), y = d.getFullYear() - 1980;
+    const nth = d.getDay() === 1 ? Math.floor((day - 1) / 7) + 1 : 0;
+    switch (d.getMonth() + 1) {
+      case 1: return day === 1 || nth === 2;
+      case 2: return day === 11 || day === 23;
+      case 3: return day === Math.floor(20.8431 + 0.242194 * y) - Math.floor(y / 4);
+      case 4: return day === 29;
+      case 5: return day >= 3 && day <= 5;
+      case 7: return nth === 3;
+      case 8: return day === 11;
+      case 9: return nth === 3 || day === Math.floor(23.2488 + 0.242194 * y) - Math.floor(y / 4);
+      case 10: return nth === 2;
+      case 11: return day === 3 || day === 23;
+      default: return false;
+    }
+  },
+  isHoliday(d) {
+    if (R.namedHoliday(d)) return true;
+    for (let p = R.addDays(d, -1); R.namedHoliday(p); p = R.addDays(p, -1)) if (p.getDay() === 0) return true;
+    return d.getDay() !== 0 && R.namedHoliday(R.addDays(d, -1)) && R.namedHoliday(R.addDays(d, 1));
+  },
+  holidayLabel(d) {
+    const mo = d.getMonth() + 1, day = d.getDate();
+    if ((mo === 12 && day >= 29) || (mo === 1 && day <= 3)) return '年末年始';
+    return R.isHoliday(d) ? '祝日' : '';
+  },
+  deadlineHoliday(m) {
+    if (R.isComplete(m) || R.parseDate(m.DeadlineManual)) return '';
+    const t = R.autoDeadline(R.parseDate(m.ReleaseDate), m.Kotei);
+    return t ? R.holidayLabel(t) : '';
+  },
   mmdd(d) { const p = (n) => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}/${p(d.getDate())}`; },
 
-  // 区分の完了・未完了を切り替える（14を戻すと15も戻る、15は14のあと）
+  // 区分の完了・未完了を切り替える（14→15→16の順。前を戻すと後ろも戻る）
   toggle(m, i) {
     if (!Array.isArray(m.Done)) m.Done = [];
     const has = m.Done.includes(i);
     if (has) {
-      m.Done = m.Done.filter((x) => x !== i && !(i === R.FINAL_SEND && x === R.DONE));
+      m.Done = m.Done.filter((x) => x !== i && !(i === R.FINAL_SEND && x === R.DONE) && !((i === R.FINAL_SEND || i === R.DONE) && x === R.SUBMIT));
       return true;
     }
     if (i === R.DONE && !m.Done.includes(R.FINAL_SEND)) return false;
+    if (i === R.SUBMIT && !m.Done.includes(R.DONE)) return false;
     m.Done.push(i);
     return true;
   },
@@ -158,6 +211,11 @@ const R = {
     for (const m of data.Items) {
       if (!m || typeof m !== 'object' || typeof m.Id !== 'string') throw new Error('データの形式が正しくありません。');
       if (!Array.isArray(m.Done)) m.Done = [];
+      // 15区分のころのデータ：校了まで済んでいた原稿は「完成」だったので、16 入稿も済みとして引き継ぐ
+      if (!(m.StageVer >= R.STAGE_VER)) {
+        if (m.Done.includes(R.DONE) && !m.Done.includes(R.SUBMIT)) m.Done.push(R.SUBMIT);
+        m.StageVer = R.STAGE_VER;
+      }
       if (!m.Memos || typeof m.Memos !== 'object' || Array.isArray(m.Memos)) m.Memos = {};
       if (!Array.isArray(m.Commissions)) m.Commissions = [];
       for (const c of m.Commissions) {
@@ -179,7 +237,7 @@ if (typeof window !== 'undefined') {
       access: null, accessExp: 0,
       data: null, rev: null, loadedAt: 0,
       filter: 'active', search: '',
-      openId: null, selId: null,
+      openId: null, selId: null, date: null,
       sync: 'idle', syncMsg: '', lastSync: null,
       busy: false
     };
@@ -424,10 +482,71 @@ if (typeof window !== 'undefined') {
       let items = S.data.Items.slice();
       if (S.filter === 'active') items = items.filter((m) => !R.isComplete(m));
       if (S.filter === 'done') items = items.filter((m) => R.isComplete(m));
+      if (S.date) items = items.filter((m) => dateKey(m) === S.date);
       if (q) items = items.filter((m) => [m.PropertyName, m.PjCode, m.RequestId, m.Company].some((v) => String(v || '').toLowerCase().includes(q)));
       const t = (d) => (d ? d.getTime() : Number.MAX_SAFE_INTEGER);
       items.sort((a, b) => (t(R.deadline(a)) - t(R.deadline(b))) || (t(R.parseDate(a.ReleaseDate)) - t(R.parseDate(b.ReleaseDate))));
       return items;
+    }
+
+    const dateKey = (m) => R.toInput(R.parseDate(m.ReleaseDate));
+    const squareClass = (m) => 'sq ' + (R.isComplete(m) ? 'fin' : R.needsCare(m, R.today()) ? 'care' : 'act');
+
+    // 発売日ごとの本数（1マス＝原稿1本。押すとその発売日だけに絞り込む）
+    function strip() {
+      const by = new Map();
+      for (const m of S.data.Items) {
+        const k = dateKey(m);
+        if (!k) continue;
+        if (!by.has(k)) by.set(k, []);
+        by.get(k).push(m);
+      }
+      if (S.date && !by.has(S.date)) { S.date = null; S.filter = 'active'; }
+      const tile = (key, label, n, foot) => h('button', {
+        class: 'tile' + (S.date === key ? ' on' : ''), 'aria-pressed': String(S.date === key),
+        onclick: () => { S.date = key; S.filter = key ? 'all' : 'active'; render(); }
+      }, h('span', { class: 'tl' }, h('span', { text: label }), h('b', { text: n + '本' })), foot);
+      const today = R.today();
+      const rank = (m) => (R.isComplete(m) ? 0 : R.needsCare(m, today) ? 1 : 2);
+      const box = h('div', { class: 'tiles' },
+        tile(null, 'すべて', S.data.Items.length, h('span', { class: 'tf', text: '進行中 ' + S.data.Items.filter((m) => !R.isComplete(m)).length })));
+      [...by.keys()].sort().forEach((k) => box.appendChild(tile(k, R.mdw(R.fromInput(k)), by.get(k).length,
+        h('span', { class: 'tf' }, by.get(k).slice().sort((a, b) => rank(a) - rank(b)).map((m) => h('i', { class: squareClass(m) }))))));
+      box.addEventListener('scroll', () => { S.stripX = box.scrollLeft; }, { passive: true });
+      return h('section', { class: 'strip', 'aria-label': '発売日ごとの本数' },
+        h('div', { class: 'legend' }, h('b', { text: '発売日ごとの本数' }),
+          h('i', { class: 'sq act' }), '進行中', h('i', { class: 'sq care' }), '要注意', h('i', { class: 'sq fin' }), '完成'), box);
+    }
+
+    // 5つの段階に分けた進み具合（1マス＝1区分）
+    function phaseBar(m) {
+      const t = R.today(), fin = R.isComplete(m);
+      const fd = R.firstDraftAlert(m, t) > 0, sb = R.submitAlert(m, t) > 0;
+      return h('span', { class: 'phases' }, R.phases.map(([name, from, to]) => {
+        const n = to - from;
+        let c = 0;
+        const cells = [];
+        for (let i = from; i < to; i++) {
+          const on = m.Done.includes(i);
+          if (on) c++;
+          const care = !on && ((i === R.FIRST_SEND && fd) || (i === R.SUBMIT && sb));
+          cells.push(h('i', { class: on ? (fin ? 'fin' : 'on') : care ? 'care' : '' }));
+        }
+        const now = c > 0 && c < n;
+        return h('span', { class: 'ph' + (now ? ' now' : ''), style: `flex:${n} 1 0` },
+          h('span', { class: 'cells' }, cells), h('span', { class: 'pn', text: name + (c === n ? ' ✓' : now ? ` ${c}/${n}` : '') }));
+      }));
+    }
+
+    // 注意の表示（初稿送付の目安・入稿締切・休みに当たる締切）
+    function careChips(m) {
+      const t = R.today(), out = [];
+      const add = (lv, text) => { if (lv) out.push(h('span', { class: 'chip chip-alert' + (lv === 2 ? ' over' : ''), text: '⚠ ' + text })); };
+      add(R.firstDraftAlert(m, t), R.firstDraftAlertText(m, t));
+      add(R.submitAlert(m, t), R.submitAlertText(m, t));
+      const hol = R.deadlineHoliday(m);
+      if (hol) out.push(h('span', { class: 'chip chip-hol', text: `締切が${hol} 要確認` }));
+      return out;
     }
 
     function render() {
@@ -454,6 +573,9 @@ if (typeof window !== 'undefined') {
         h('div', { class: 'seg' }, seg('active', '進行中'), seg('done', '完成'), seg('all', 'すべて')),
         search));
 
+      const st = strip();
+      app.appendChild(st);
+      st.lastChild.scrollLeft = S.stripX || 0;
       app.appendChild(h('main', { id: 'lists' }));
       renderLists();
       window.scrollTo(0, keepScroll);
@@ -478,11 +600,10 @@ if (typeof window !== 'undefined') {
       for (const m of items) {
         const dl = R.deadline(m), rel = R.parseDate(m.ReleaseDate);
         const done = R.isComplete(m);
-        const al = R.firstDraftAlert(m, R.today());
         side.appendChild(h('button', { class: 'row' + (m.Id === S.selId ? ' sel' : '') + (done ? ' done' : ''), onclick: () => { S.selId = m.Id; renderLists(); } },
           h('span', { class: 'rn', text: (m.PropertyName || '（物件名なし）') + (done ? '　✓ 完成' : '') }),
-          h('span', { class: 'rs', text: `${rel ? R.mdw(rel) + '発売' : ''}　締切 ${dl ? R.mdw(dl) : '要入力'}　${m.Done.length}/15` }),
-          al ? h('span', { class: 'chip chip-alert' + (al === 2 ? ' over' : ''), text: '⚠ ' + R.firstDraftAlertText(m, R.today()) }) : null));
+          h('span', { class: 'rs', text: `${rel ? R.mdw(rel) + '発売' : ''}　締切 ${dl ? R.mdw(dl) : '要入力'}　${m.Done.length}/${R.names.length}` }),
+          phaseBar(m), careChips(m)));
       }
       const sel = items.find((m) => m.Id === S.selId);
       const pane = h('section', { class: 'pane' }, sel ? card(sel, true, true) : h('div', { class: 'empty', text: '表示する原稿がありません。' }));
@@ -501,7 +622,7 @@ if (typeof window !== 'undefined') {
         h('span', { class: 'chip chip-rel', text: (rel ? (wide ? '発売日 ' + R.jpw(rel) : R.mdw(rel) + ' 発売') : '発売日なし') }),
         h('span', { class: 'chip chip-dl' + (dl ? '' : ' need'), text: dl ? (wide ? '入稿締切 ' + R.jpw(dl) : '締切 ' + R.mdw(dl)) : '締切 要入力' }),
         m.Kubun ? h('span', { class: 'chip chip-kubun', text: m.Kubun }) : null,
-        alert ? h('span', { class: 'chip chip-alert' + (alert === 2 ? ' over' : ''), text: '⚠ ' + R.firstDraftAlertText(m, R.today()) }) : null,
+        careChips(m),
         done ? h('span', { class: 'chip chip-done', text: '✓ 完成' }) : null,
         done && allows && m.Commissions.some((c) => c.Pay === 1) ? h('span', { class: 'chip chip-doji', text: '二次委託同時支払あり' }) : null);
 
@@ -510,9 +631,8 @@ if (typeof window !== 'undefined') {
         : h('button', { class: 'head', 'aria-expanded': String(open), onclick: () => { S.openId = open ? null : m.Id; renderLists(); } },
           chips,
           h('div', { class: 'name-row' }, h('span', { class: 'name', text: m.PropertyName || '（物件名なし）' }), h('span', { class: 'chev', text: open ? '▲' : '▼' })),
-          h('div', { class: 'bar-row' },
-            h('div', { class: 'bar' }, h('i', { style: `width:${Math.round(m.Done.length / 15 * 100)}%` })),
-            h('span', { class: 'bar-txt', text: `${m.Done.length}/15　次：${next < 0 ? '—' : R.names[next]}` })));
+          phaseBar(m),
+          h('div', { class: 'bar-txt', text: done ? `${m.Done.length}/${R.names.length}　完成` : `${m.Done.length}/${R.names.length}　次：${next < 0 ? '—' : R.names[next]}` }));
 
       const el = h('article', { class: 'card' + (done ? ' done' : '') }, head);
       if (!open) return el;
@@ -537,24 +657,24 @@ if (typeof window !== 'undefined') {
       });
       if (links.childNodes.length) detail.appendChild(links);
 
-      // 15区分
+      // 16区分
       const grid = h('div', { class: 'grid' });
       R.names.forEach((n, i) => {
         const on = m.Done.includes(i);
-        const lock = i === R.DONE && !m.Done.includes(R.FINAL_SEND);
+        const lock = (i === R.DONE && !m.Done.includes(R.FINAL_SEND)) || (i === R.SUBMIT && !m.Done.includes(R.DONE));
         let sub = '';
         if (i === R.FIRST_SEND && R.parseDate(m.FirstDraftSent)) sub = R.md(R.parseDate(m.FirstDraftSent)) + ' 送付';
         if (i === R.FIRST_CB && R.parseDate(m.FirstCbDue)) sub = '締切 ' + R.md(R.parseDate(m.FirstCbDue));
         const memo = m.Memos[String(i)];
         const tg = !on && R.hasTarget(i) ? R.target(m, i) : null;
-        const al = i === R.FIRST_SEND ? alert : 0;
+        const al = i === R.FIRST_SEND ? alert : i === R.SUBMIT ? R.submitAlert(m, R.today()) : 0;
         const btn = h('button', { class: 'st' + (on ? ' on' : '') + (lock ? ' lock' : '') + (al ? ' alert' : '') + (al === 2 ? ' over' : ''), 'aria-pressed': String(on) },
           h('span', { class: 'no', text: String(i + 1) }), h('span', { class: 'nm', text: n }), h('span', { class: 'sb', text: sub }),
           tg ? h('span', { class: 'tg', text: R.mmdd(tg) }) : null,
           memo ? h('span', { class: 'md' }) : null);
         pressable(btn,
           () => {
-            if (lock) { toast('「14 最終稿送付」が完了すると押せます'); return; }
+            if (lock) { toast(i === R.SUBMIT ? '「15 校了」が完了すると押せます' : '「14 最終稿送付」が完了すると押せます'); return; }
             if (i === R.FIRST_SEND) { sheetFirstDraft(m); return; }
             change(m.Id, (x) => R.toggle(x, i));
           },
