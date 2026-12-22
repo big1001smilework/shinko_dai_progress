@@ -59,8 +59,12 @@ button { cursor: pointer; }
 .st .no { font-size: 10px; font-weight: 700; line-height: 1; }
 .st .nm { font-size: 11px; line-height: 1.25; font-weight: 500; }
 .st .sb { font-size: 10px; font-weight: 700; color: var(--blue-d); }
-.st.on { background: var(--blue); border-color: var(--blue); color: #fff; }
-.st.on .sb { color: #fff; }
+/* 区分の色（PC版と同じ）。1〜5、6〜11、12・13、14・15、完成 */
+.k0 { --s: #CFE1F5; --sl: #7FA9D8; --si: #164A96; } .k1 { --s: #E0DAF3; --sl: #A396D3; --si: #463880; }
+.k2 { --s: #F7E3C4; --sl: #D3A562; --si: #6B4308; } .k3 { --s: #CDE9E6; --sl: #6FB3AD; --si: #0F5A57; }
+.k4 { --s: #BFE3CD; --sl: #5FAE84; --si: #1E6B50; }
+.st.on { background: var(--s); border-color: var(--sl); color: var(--si); }
+.st.on .sb { color: inherit; }
 .st.lock { background: #EEF0F3; border-style: dashed; color: #59616C; }
 .st.ex { border-color: #8E7CC3; }
 .st.ex.on { background: var(--purple); border-color: var(--purple); color: #fff; }
@@ -74,9 +78,9 @@ button { cursor: pointer; }
 
 /* 発売日ごとの本数 */
 .strip { background: #fff; border-bottom: 1px solid #DDE1E6; padding: 8px 0 10px; }
-.legend { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--sub); padding: 0 14px 7px; }
-.legend b { color: var(--ink); font-size: 12px; margin-right: 6px; }
-.legend .sq { margin-left: 6px; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; font-size: 11px; color: var(--sub); padding: 0 14px 7px; }
+.legend b { color: var(--ink); font-size: 12px; margin-right: 3px; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; }
 .tiles { display: flex; gap: 8px; overflow-x: auto; padding: 0 14px 2px; scrollbar-width: none; }
 .tiles::-webkit-scrollbar { display: none; }
 .tile { flex: none; min-width: 104px; min-height: 52px; border: 1px solid var(--line); background: #fff; border-radius: 9px; padding: 7px 10px; text-align: left; display: flex; flex-direction: column; gap: 5px; }
@@ -84,8 +88,8 @@ button { cursor: pointer; }
 .tl { display: flex; align-items: baseline; gap: 7px; font-size: 12px; color: var(--sub); white-space: nowrap; }
 .tl b { font-size: 16px; color: var(--ink); }
 .tf { display: flex; flex-wrap: wrap; gap: 4px; font-size: 11px; color: var(--sub); max-width: 150px; }
-.sq { display: inline-block; width: 11px; height: 11px; border-radius: 3px; flex: none; }
-.sq.act { background: #378ADD; } .sq.care { background: #D93A36; } .sq.fin { background: #1D9E75; }
+.sq { display: inline-block; width: 13px; height: 13px; border-radius: 3px; flex: none; background: var(--s, #F6F7F9); border: 1px solid var(--sl, #C3C9D1); }
+.sq.care { border: 2px solid var(--red); }
 
 /* 発売週ごとの色（PC版と同じ） */
 .w0 { --w: #5C6A0E; --wl: #F1F4DC; } .w1 { --w: #6B4FBB; --wl: #F0ECFA; } .w2 { --w: #9A5B08; --wl: #FBF1E0; }
@@ -96,7 +100,7 @@ button { cursor: pointer; }
   background: var(--wl); color: var(--w); border-left: 6px solid var(--w); font-size: 11px; white-space: nowrap; }
 .rel b { font-size: 21px; line-height: 1.25; }
 .card.mini { padding: 0; gap: 0; overflow: hidden; }
-.mini .head { flex-direction: row; gap: 0; align-items: stretch; }
+.mtop { display: flex; align-items: stretch; }
 .hb { flex: 1; min-width: 0; padding: 12px 14px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
 .mini .detail { padding: 10px 14px 14px; }
 
@@ -104,9 +108,8 @@ button { cursor: pointer; }
 .phases { display: flex; gap: 7px; width: 100%; }
 .ph { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cells { display: flex; gap: 2px; }
-.cells i { flex: 1; height: 10px; border-radius: 3px; background: #E9ECF0; border: 1px solid #C3C9D1; }
-.cells i.on { background: #378ADD; border-color: #378ADD; }
-.cells i.fin { background: #1D9E75; border-color: #1D9E75; }
+.cells i { flex: 1; height: 10px; border-radius: 3px; background: var(--s, #F6F7F9); border: 1px solid var(--sl, #C3C9D1); }
+.done .cells .k4 { background: #8CCBA8; }
 .cells i.care { background: #FCE1DE; border: 2px solid var(--red); }
 .pn { font-size: 10px; color: var(--sub); white-space: nowrap; }
 .ph.now .pn { color: var(--ink); font-weight: 700; }

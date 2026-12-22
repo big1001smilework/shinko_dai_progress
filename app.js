@@ -180,6 +180,11 @@ const R = {
     const t = R.autoDeadline(R.parseDate(m.ReleaseDate), m.Kotei);
     return t ? R.holidayLabel(t) : '';
   },
+  // 区分の色の番号（PC版と同じ）。1〜5、6〜11、12・13、14・15、16（完成）
+  stageColor(i) { return i >= R.SUBMIT ? 4 : i >= 13 ? 3 : i >= 11 ? 2 : i >= 5 ? 1 : 0; },
+  stageColorLabels: ['1〜5', '6〜11', '12・13', '14・15', '完成'],
+  // 済んでいる区分のうち、一番大きい番号（0〜15）。なければ -1
+  lastDone(m) { return m.Done.reduce((a, b) => (Number.isInteger(b) && b < R.names.length && b > a ? b : a), -1); },
   // 発売週ごとの色の番号（PC版と同じ。2001年1月1日の月曜から数えた週を6で割った余り）
   weekColor(d) { const w = Math.floor(R.daysBetween(new Date(2001, 0, 1), d) / 7); return ((w % 6) + 6) % 6; },
   mmdd(d) { const p = (n) => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}/${p(d.getDate())}`; },
@@ -492,7 +497,11 @@ if (typeof window !== 'undefined') {
     }
 
     const dateKey = (m) => R.toInput(R.parseDate(m.ReleaseDate));
-    const squareClass = (m) => 'sq ' + (R.isComplete(m) ? 'fin' : R.needsCare(m, R.today()) ? 'care' : 'act');
+    // 本数のマス：済んでいる一番大きい番号の区分の色。要注意は赤い枠
+    const squareClass = (m) => {
+      const n = R.lastDone(m);
+      return 'sq' + (n < 0 ? '' : ' k' + R.stageColor(n)) + (R.needsCare(m, R.today()) ? ' care' : '');
+    };
 
     // 発売日ごとの本数（1マス＝原稿1本。押すとその発売日だけに絞り込む）
     function strip() {
@@ -508,16 +517,15 @@ if (typeof window !== 'undefined') {
         class: 'tile' + (key ? ' wk w' + R.weekColor(R.fromInput(key)) : '') + (S.date === key ? ' on' : ''), 'aria-pressed': String(S.date === key),
         onclick: () => { S.date = key; S.filter = key ? 'all' : 'active'; render(); }
       }, h('span', { class: 'tl' }, h('span', { text: label }), h('b', { text: n + '本' })), foot);
-      const today = R.today();
-      const rank = (m) => (R.isComplete(m) ? 0 : R.needsCare(m, today) ? 1 : 2);
       const box = h('div', { class: 'tiles' },
         tile(null, 'すべて', S.data.Items.length, h('span', { class: 'tf', text: '進行中 ' + S.data.Items.filter((m) => !R.isComplete(m)).length })));
       [...by.keys()].sort().forEach((k) => box.appendChild(tile(k, R.mdw(R.fromInput(k)), by.get(k).length,
-        h('span', { class: 'tf' }, by.get(k).slice().sort((a, b) => rank(a) - rank(b)).map((m) => h('i', { class: squareClass(m) }))))));
+        h('span', { class: 'tf' }, by.get(k).slice().sort((a, b) => R.lastDone(b) - R.lastDone(a)).map((m) => h('i', { class: squareClass(m) }))))));
       box.addEventListener('scroll', () => { S.stripX = box.scrollLeft; }, { passive: true });
       return h('section', { class: 'strip', 'aria-label': '発売日ごとの本数' },
         h('div', { class: 'legend' }, h('b', { text: '発売日ごとの本数' }),
-          h('i', { class: 'sq act' }), '進行中', h('i', { class: 'sq care' }), '要注意', h('i', { class: 'sq fin' }), '完成'), box);
+          R.stageColorLabels.map((t, i) => h('span', null, h('i', { class: 'sq k' + i }), t)),
+          h('span', null, h('i', { class: 'sq care' }), '要注意')), box);
     }
 
     // 左端の発売日（発売週ごとの色の帯と、淡い色の日付欄）
@@ -539,7 +547,7 @@ if (typeof window !== 'undefined') {
           const on = m.Done.includes(i);
           if (on) c++;
           const care = !on && ((i === R.FIRST_SEND && fd) || (i === R.SUBMIT && sb));
-          cells.push(h('i', { class: on ? (fin ? 'fin' : 'on') : care ? 'care' : '' }));
+          cells.push(h('i', { class: on ? 'k' + (fin ? 4 : R.stageColor(i)) : care ? 'care' : '' }));
         }
         const now = c > 0 && c < n;
         return h('span', { class: 'ph' + (now ? ' now' : ''), style: `flex:${n} 1 0` },
@@ -619,6 +627,16 @@ if (typeof window !== 'undefined') {
       box.appendChild(h('div', { class: 'split' }, side, pane));
     }
 
+    // プレビュー・公式HP・その他（URLを入れたものだけ）
+    function linkRow(m) {
+      const box = h('div', { class: 'links' });
+      [['プレビュー', m.PreviewUrl], ['公式HP', m.OfficialUrl], ['その他', m.OtherUrl]].forEach(([label, u]) => {
+        const safe = R.safeUrl(u);
+        if (safe) box.appendChild(h('a', { class: 'link', href: safe, target: '_blank', rel: 'noopener noreferrer' }, label));
+      });
+      return box.childNodes.length ? box : null;
+    }
+
     function card(m, open, wide) {
       const done = R.isComplete(m);
       const rel = R.parseDate(m.ReleaseDate);
@@ -637,11 +655,11 @@ if (typeof window !== 'undefined') {
 
       const head = wide
         ? h('div', { class: 'head' }, chips, h('div', { class: 'name-row' }, h('span', { class: 'name', text: m.PropertyName || '（物件名なし）' })))
-        : h('button', { class: 'head', 'aria-expanded': String(open), onclick: () => { S.openId = open ? null : m.Id; renderLists(); } },
-          relBlock(m), h('div', { class: 'hb' }, chips,
+        : h('div', { class: 'mtop' }, relBlock(m), h('div', { class: 'hb' },
+          h('button', { class: 'head', 'aria-expanded': String(open), onclick: () => { S.openId = open ? null : m.Id; renderLists(); } }, chips,
           h('div', { class: 'name-row' }, h('span', { class: 'name', text: m.PropertyName || '（物件名なし）' }), h('span', { class: 'chev', text: open ? '▲' : '▼' })),
           phaseBar(m),
-          h('div', { class: 'bar-txt', text: done ? `${m.Done.length}/${R.names.length}　完成` : `${m.Done.length}/${R.names.length}　次：${next < 0 ? '—' : R.names[next]}` })));
+          h('div', { class: 'bar-txt', text: done ? `${m.Done.length}/${R.names.length}　完成` : `${m.Done.length}/${R.names.length}　次：${next < 0 ? '—' : R.names[next]}` })), linkRow(m)));
 
       const el = h('article', { class: 'card' + (wide ? '' : ' mini') + (done ? ' done' : '') }, head);
       if (!open) return el;
@@ -659,12 +677,8 @@ if (typeof window !== 'undefined') {
       if (done && dd) detail.appendChild(h('div', { class: 'info', text: `${R.md(dd)}にPCが削除します` }));
 
       // リンク
-      const links = h('div', { class: 'links' });
-      [['公式HP', m.OfficialUrl], ['プレビュー', m.PreviewUrl], ['その他', m.OtherUrl]].forEach(([label, u]) => {
-        const safe = R.safeUrl(u);
-        if (safe) links.appendChild(h('a', { class: 'link', href: safe, target: '_blank', rel: 'noopener noreferrer' }, label));
-      });
-      if (links.childNodes.length) detail.appendChild(links);
+      const links = wide ? linkRow(m) : null; // iPhoneはカードの上の部分に出している
+      if (links) detail.appendChild(links);
 
       // 16区分
       const grid = h('div', { class: 'grid' });
@@ -677,7 +691,7 @@ if (typeof window !== 'undefined') {
         const memo = m.Memos[String(i)];
         const tg = !on && R.hasTarget(i) ? R.target(m, i) : null;
         const al = i === R.FIRST_SEND ? alert : i === R.SUBMIT ? R.submitAlert(m, R.today()) : 0;
-        const btn = h('button', { class: 'st' + (on ? ' on' : '') + (lock ? ' lock' : '') + (al ? ' alert' : '') + (al === 2 ? ' over' : ''), 'aria-pressed': String(on) },
+        const btn = h('button', { class: 'st' + (on ? ' on k' + R.stageColor(i) : '') + (lock ? ' lock' : '') + (al ? ' alert' : '') + (al === 2 ? ' over' : ''), 'aria-pressed': String(on) },
           h('span', { class: 'no', text: String(i + 1) }), h('span', { class: 'nm', text: n }), h('span', { class: 'sb', text: sub }),
           tg ? h('span', { class: 'tg', text: R.mmdd(tg) }) : null,
           memo ? h('span', { class: 'md' }) : null);
